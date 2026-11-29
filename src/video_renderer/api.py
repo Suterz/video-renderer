@@ -159,9 +159,16 @@ class LessonVideo(EpisodeVideo):
     max_ms: int = Field(ge=20000, le=300000)
 
 
+class ResearchedLessonVideo(LessonVideo):
+    lesson_contract: Literal["research/1"]
+    storyboard_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 def episode_model(payload):
     if payload.get("opening_preview") is True:
         return OpeningVideo
+    if payload.get("lesson_contract") == "research/1":
+        return ResearchedLessonVideo
     return LessonVideo if payload.get("lesson_contract") == "daily/3" else EpisodeVideo
 
 
@@ -642,7 +649,8 @@ def run(p):
           "instructional_evidence":teaching,
          "beats": [{"id": b.id, "cue": b.cue.model_dump(), "sample": a, "frame": c, "validation": e}
                    for b, a, c, e in zip(req.beats, starts_samples, starts, cue_evidence)],
-         "verification": verification, "seconds": time.monotonic() - started,
+          "verification": verification, "seconds": time.monotonic() - started,
+          **({"storyboard_sha256": req.storyboard_sha256} if isinstance(req, ResearchedLessonVideo) else {}),
          **({"speech_groups": parts, "chapter_starts": req.chapter_starts} if is_episode else {})})
     candidate.replace(p / "video.mp4")
 
@@ -749,7 +757,7 @@ def opening(req: OpeningVideo, idempotency_key: str | None = Header(default=None
 
 
 @app.post("/v2/lessons", status_code=202)
-def lesson(req: LessonVideo, idempotency_key: str | None = Header(default=None)):
+def lesson(req: LessonVideo | ResearchedLessonVideo, idempotency_key: str | None = Header(default=None)):
     return submit(req, key=idempotency_key)
 
 @app.get("/v2/submissions/{key}")
