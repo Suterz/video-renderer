@@ -172,6 +172,16 @@ def corroborated_fusion(parts, observed, span, asr):
     return any(terms[i:i + len(parts)] == parts for i in range(len(terms)))
 
 
+def corroborated_decimal(written, observed, span, asr):
+    if not asr or observed != written.replace(".", ""):
+        return False
+    # Forced alignment can strip the decimal point. Independently decoded
+    # words may contain that point in the same token or in the next piece.
+    heard = "".join(word["word"] for word in asr
+                    if word["end"] >= span["start"] - .40 and word["start"] <= span["end"] + .40)
+    return bool(re.search(rf"(?<![\w.]){re.escape(written)}(?!\d|\.\d)", heard))
+
+
 def bind(script, aligned, asr=None):
     """Map ordered engine words to approved utterances, retaining exact ranges."""
     word_tokens, indexes = [], []
@@ -183,11 +193,12 @@ def bind(script, aligned, asr=None):
     pos = 0
     for u in script:
         words, spans = [], []
-        groups=re.findall(r"[a-z0-9]+(?:'[a-z]+)?(?:[-‐‑—–][a-z0-9]+(?:'[a-z]+)?)*",
+        groups=re.findall(r"\d+\.\d+(?!\w|\.\d)|[a-z0-9]+(?:'[a-z]+)?(?:[-‐‑—–][a-z0-9]+(?:'[a-z]+)?)*",
                           normalize_written_terms(u["text"]))
         i=0
         while i<len(groups):
-            parts=tokens(groups[i])
+            group = groups[i]
+            parts=tokens(group)
             if (i+1<len(groups) and clock_fusion(groups[i],groups[i+1])
                     and word_tokens[pos:pos+1]==[groups[i]+groups[i+1]]):
                 parts.append(groups[i+1]); i+=1
@@ -199,8 +210,9 @@ def bind(script, aligned, asr=None):
                     for j, (a, b) in enumerate(zip(parts, observed))):
                 spans.extend(aligned[indexes[j]] for j in range(pos,pos+len(parts)))
                 pos+=len(parts)
-            elif len(parts)>1 and observed and corroborated_fusion(
-                    parts, observed[0], aligned[indexes[pos]], asr):
+            elif len(parts)>1 and observed and (
+                    corroborated_decimal(group, observed[0], aligned[indexes[pos]], asr)
+                    if "." in group else corroborated_fusion(parts, observed[0], aligned[indexes[pos]], asr)):
                 outer=aligned[indexes[pos]]
                 spans.extend({**outer,"internal_start":i>0,"internal_end":i<len(parts)-1}
                              for i in range(len(parts)))
